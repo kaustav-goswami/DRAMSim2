@@ -47,6 +47,9 @@
 #include "CSVWriter.h"
 #include <map>
 
+extern double IDD3NPV;
+extern double IDD5PV;
+
 using namespace std;
 
 namespace DRAMSim
@@ -129,6 +132,11 @@ public:
 	vector< uint64_t > burstEnergy;
 	vector< uint64_t > actpreEnergy;
 	vector< uint64_t > refreshEnergy;
+	vector< uint64_t > totalBackgroundEnergy;
+	vector< uint64_t > totalBurstEnergy;
+	vector< uint64_t > totalActpreEnergy;
+	vector< uint64_t > totalRefreshEnergy;
+    vector< uint64_t > totalAverageEnergy;
 
 };
 }

@@ -19,6 +19,10 @@ DRAMSim
 	time or build time dependencies and has been tested with g++ on Linux
 	as well as g++ on Cygwin on Windows.  
 
+1.5 This version ------------------------------------------------------------
+    I lost all the previous versions of DRAMSim2. I am rewriting this version
+    of the code to make sure to have a version preserved.
+
 2. Building DRAMSim ---------------------------------------------------------
 
 	To build an optimized DRAMSim simply type

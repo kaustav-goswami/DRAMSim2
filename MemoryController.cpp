@@ -50,9 +50,13 @@ extern unsigned IDD2N;
 extern unsigned IDD3Pf;
 extern unsigned IDD3Ps;
 extern unsigned IDD3N;
+// Since IDD3N is affected by PV, we keep a different variable for this
+// calculation.
+double IDD3NPV;
 extern unsigned IDD4W;
 extern unsigned IDD4R;
 extern unsigned IDD5;
+double IDD5PV;
 extern unsigned IDD6;
 extern unsigned IDD6L;
 extern unsigned IDD7;
@@ -100,14 +104,35 @@ MemoryController::MemoryController(MemorySystem *parent, CSVWriter &csvOut_, ost
 	burstEnergy = vector <uint64_t> (NUM_RANKS,0);
 	actpreEnergy = vector <uint64_t> (NUM_RANKS,0);
 	refreshEnergy = vector <uint64_t> (NUM_RANKS,0);
-
-	totalEpochLatency = vector<uint64_t> (NUM_RANKS*NUM_BANKS,0);
+    totalEpochLatency = vector<uint64_t> (NUM_RANKS*NUM_BANKS,0);
+	
+    totalBackgroundEnergy = vector <uint64_t >(NUM_RANKS,0);
+	totalBurstEnergy = vector <uint64_t> (NUM_RANKS,0);
+	totalActpreEnergy = vector <uint64_t> (NUM_RANKS,0);
+	totalRefreshEnergy = vector <uint64_t> (NUM_RANKS,0);
+	totalAverageEnergy = vector<uint64_t> (NUM_RANKS,0);
 
 	//staggers when each rank is due for a refresh
 	for (size_t i=0;i<NUM_RANKS;i++)
 	{
 		refreshCountdown.push_back((int)((REFRESH_PERIOD/tCK)/NUM_RANKS)*(i+1));
 	}
+    IDD5PV = IDD5 * 1.11;
+    IDD3NPV = IDD3N * 1.11;
+}
+
+// get a simple list of banks affected by PV
+bool isPVBank(unsigned bank) {
+    if (bank == 2 || bank == 3 || bank == 4 || bank == 5)
+        return true;
+    return false;
+}
+
+unsigned getNewBank(unsigned bank) {
+    if (bank == 2) return 0;
+    else if (bank == 3) return 1;
+    else if (bank == 4) return 6;
+    else return 7;
 }
 
 //get a bus packet from either data or cmd bus
@@ -297,7 +322,17 @@ void MemoryController::update()
 		//
 		//for readability's sake
 		unsigned rank = poppedBusPacket->rank;
-		unsigned bank = poppedBusPacket->bank;
+        // If VARDRAM, then shut down this bank
+        
+		unsigned bank;
+        // if (true)
+            bank = poppedBusPacket->bank;
+        // else {
+        //     if (isPVBank(poppedBusPacket->bank))
+        //         bank = getNewBank(poppedBusPacket->bank);
+        //     else
+        //         bank = poppedBusPacket->bank;
+        // }
 		switch (poppedBusPacket->busPacketType)
 		{
 			case READ_P:
@@ -455,7 +490,8 @@ void MemoryController::update()
 				{
 					PRINT(" ++ Adding Refresh energy to total energy");
 				}
-				refreshEnergy[rank] += (IDD5 - IDD3N) * tRFC * NUM_DEVICES;
+                // We'll assume both IDD5 and IDD3N are PV affected
+				refreshEnergy[rank] += (IDD5PV - IDD3NPV) * tRFC * NUM_DEVICES;
 
 				for (size_t i=0;i<NUM_BANKS;i++)
 				{
@@ -525,6 +561,9 @@ void MemoryController::update()
 			}
 
 
+            //if (true)
+            //    if (isPVBank(newTransactionBank))
+            //        newTransactionBank = getNewBank(newTransactionBank);
 
 			//now that we know there is room in the command queue, we can remove from the transaction queue
 			transactionQueue.erase(transactionQueue.begin()+i);
@@ -634,7 +673,12 @@ void MemoryController::update()
 			{
 				PRINT(" ++ Adding IDD3N to total energy [from rank "<< i <<"]");
 			}
-			backgroundEnergy[i] += IDD3N * NUM_DEVICES;
+            // make sure if a bank is affected by PV, use the appropriate IDD3N
+            // valkue
+            if (isPVBank(i))
+			    backgroundEnergy[i] += IDD3N * NUM_DEVICES;
+            else
+			    backgroundEnergy[i] += IDD3NPV * NUM_DEVICES;
 		}
 		else
 		{
@@ -798,6 +842,13 @@ void MemoryController::resetStats()
 		backgroundEnergy[i] = 0;
 		totalReadsPerRank[i] = 0;
 		totalWritesPerRank[i] = 0;
+
+        // totalAverageEnergy[i] = 0;
+		// totalBurstEnergy[i] = 0;
+		// totalActpreEnergy[i] = 0;
+		// totalRefreshEnergy[i] = 0;
+		// totalBackgroundEnergy[i] = 0;
+        
 	}
 }
 //prints statistics at the end of an epoch or  simulation
@@ -869,17 +920,23 @@ void MemoryController::printStats(bool finalStats)
 		actprePower[r] = ((double)actpreEnergy[r] / (double)(cyclesElapsed)) * Vdd / 1000.0;
 		averagePower[r] = ((backgroundEnergy[r] + burstEnergy[r] + refreshEnergy[r] + actpreEnergy[r]) / (double)cyclesElapsed) * Vdd / 1000.0;
 
+        totalBackgroundEnergy[r] += (backgroundEnergy[r] / 1000.0);
+        totalBurstEnergy[r] +=      (burstEnergy[r] / 1000.0);
+        totalRefreshEnergy[r] +=    (refreshEnergy[r] / 1000.0);
+        totalActpreEnergy[r] +=     (actpreEnergy[r] / 1000.0);
+        totalAverageEnergy[r] +=    ((backgroundEnergy[r] + burstEnergy[r] + refreshEnergy[r] + actpreEnergy[r]) / 1000.0);
+
 		if ((*parentMemorySystem->ReportPower)!=NULL)
 		{
 			(*parentMemorySystem->ReportPower)(backgroundPower[r],burstPower[r],refreshPower[r],actprePower[r]);
 		}
 
 		PRINT( " == Power Data for Rank        " << r );
-		PRINT( "   Average Power (watts)     : " << averagePower[r] );
-		PRINT( "     -Background (watts)     : " << backgroundPower[r] );
-		PRINT( "     -Act/Pre    (watts)     : " << actprePower[r] );
-		PRINT( "     -Burst      (watts)     : " << burstPower[r]);
-		PRINT( "     -Refresh    (watts)     : " << refreshPower[r] );
+		PRINT( "   Average Ener. (watts)     : " << totalAverageEnergy[r] );
+		PRINT( "     -Background (watts)     : " << totalBackgroundEnergy[r] );
+		PRINT( "     -Act/Pre    (watts)     : " << totalActpreEnergy[r] );
+		PRINT( "     -Burst      (watts)     : " << totalBurstEnergy[r]);
+		PRINT( "     -Refresh    (watts)     : " << totalRefreshEnergy[r] );
 
 		if (VIS_FILE_OUTPUT)
 		{
